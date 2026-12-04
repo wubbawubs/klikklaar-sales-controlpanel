@@ -71,7 +71,7 @@ export function useEntityFields(entity: 'company' | 'contact') {
 
 export interface DealContactRow {
   contact_id: string; role: string | null; is_primary: boolean;
-  contact: { name: string; email: string | null; phone: string | null } | null;
+  contact: { name: string; email: string | null; phone: string | null; title: string | null; company_id: string | null } | null;
 }
 
 export function useDealContacts(dealId: string) {
@@ -80,7 +80,7 @@ export function useDealContacts(dealId: string) {
     enabled: !!dealId,
     queryFn: async () => {
       const { data, error } = await db.from('deal_contacts')
-        .select('contact_id, role, is_primary, contact:contacts(name, email, phone)')
+        .select('contact_id, role, is_primary, contact:contacts(name, email, phone, title, company_id)')
         .eq('deal_id', dealId);
       if (error) throw error;
       return (data ?? []) as DealContactRow[];

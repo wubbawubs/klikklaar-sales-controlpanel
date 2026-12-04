@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Mail, MoreHorizontal, Phone, Plus, Star, UserMinus } from 'lucide-react';
+import { Mail, MoreHorizontal, Pencil, Phone, Plus, Star, UserMinus, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
@@ -7,6 +7,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useDealContacts, type DealContactRow } from '@/hooks/useFunnels';
 import { useDealContactMutations, useOrgContactOptions, type ContactOption } from '@/hooks/useDealContacts';
 import type { Deal } from '@/hooks/usePipeline';
+import { useCreateContact, useUpdateContact } from '@/hooks/useCompanyHub';
+import { cleanContact, ContactFormDialog, EMPTY_CONTACT, type ContactFields } from '@/components/contact/ContactFormDialog';
 
 const initials = (name: string) =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]!.toUpperCase()).join('') || '?';
@@ -20,6 +22,12 @@ export function DealContacts({ deal }: { deal: Deal }) {
   const { data: rows = [], isLoading } = useDealContacts(deal.id);
   const m = useDealContactMutations(deal.id);
   const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState('');
+  // Nieuw contact (met de zoekterm als naam) of een gekoppeld contact wijzigen (MND-1056).
+  const [nieuw, setNieuw] = useState<ContactFields | null>(null);
+  const [wijzig, setWijzig] = useState<DealContactRow | null>(null);
+  const create = useCreateContact();
+  const update = useUpdateContact();
   const { data: options = [] } = useOrgContactOptions(adding);
 
   const linked = new Set(rows.map(r => r.contact_id));
@@ -39,11 +47,28 @@ export function DealContacts({ deal }: { deal: Deal }) {
     </CommandItem>
   );
 
+  const startNieuw = () => {
+    setNieuw({ ...EMPTY_CONTACT, name: query.trim(), company_id: deal.company_id ?? null });
+    setAdding(false);
+    setQuery('');
+  };
+  const maakAan = (f: ContactFields) =>
+    create.mutate(cleanContact(f), {
+      onSuccess: (id) => {
+        m.add.mutate({ contactId: id, role: f.title.trim() || null, isPrimary: rows.length === 0 });
+        setNieuw(null);
+      },
+    });
+  const slaOp = (f: ContactFields) => {
+    if (!wijzig) return;
+    update.mutate({ id: wijzig.contact_id, ...cleanContact(f) }, { onSuccess: () => setWijzig(null) });
+  };
+
   return (
     <section aria-labelledby="deal-contacts-heading" className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 id="deal-contacts-heading" className="text-[15px] font-semibold tracking-tight">Contactpersonen</h3>
-        <Popover open={adding} onOpenChange={setAdding}>
+        <Popover open={adding} onOpenChange={(o) => { setAdding(o); if (!o) setQuery(''); }}>
           <PopoverTrigger asChild>
             <Button variant="ghost" size="sm" className="h-8 gap-1.5 rounded-full text-primary hover:text-primary">
               <Plus className="h-4 w-4" /> Toevoegen
@@ -51,9 +76,16 @@ export function DealContacts({ deal }: { deal: Deal }) {
           </PopoverTrigger>
           <PopoverContent align="end" className="w-[min(320px,calc(100vw-32px))] p-0">
             <Command>
-              <CommandInput placeholder="Zoek een contactpersoon…" />
+              <CommandInput placeholder="Zoek een contactpersoon…" value={query} onValueChange={setQuery} />
               <CommandList>
                 <CommandEmpty>Geen contactpersonen gevonden.</CommandEmpty>
+                <CommandGroup>
+                  {/* Altijd zichtbaar (ook zonder treffers): de waarde bevat de zoekterm. */}
+                  <CommandItem value={`__nieuw__ ${query}`} onSelect={startNieuw} className="gap-2 text-primary">
+                    <UserPlus className="h-4 w-4" />
+                    {query.trim() ? `Nieuw contact: ${query.trim()}` : 'Nieuw contact aanmaken'}
+                  </CommandItem>
+                </CommandGroup>
                 {atCompany.length > 0 && <CommandGroup heading="Bij dit bedrijf">{atCompany.map(item)}</CommandGroup>}
                 {others.length > 0 && <CommandGroup heading={atCompany.length ? 'Overige contactpersonen' : undefined}>{others.map(item)}</CommandGroup>}
               </CommandList>
@@ -104,6 +136,11 @@ export function DealContacts({ deal }: { deal: Deal }) {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {r.contact && (
+                    <DropdownMenuItem onSelect={() => setWijzig(r)} className="gap-2">
+                      <Pencil className="h-4 w-4" /> Bewerken
+                    </DropdownMenuItem>
+                  )}
                   {!r.is_primary && (
                     <DropdownMenuItem onSelect={() => m.setPrimary.mutate(r.contact_id)} className="gap-2">
                       <Star className="h-4 w-4" /> Primair maken
@@ -118,6 +155,31 @@ export function DealContacts({ deal }: { deal: Deal }) {
           ))}
         </ul>
       )}
+
+      <ContactFormDialog
+        open={nieuw !== null}
+        onOpenChange={(o) => { if (!o) setNieuw(null); }}
+        title="Nieuw contact"
+        initial={nieuw ?? EMPTY_CONTACT}
+        submitLabel="Aanmaken en koppelen"
+        pending={create.isPending || m.add.isPending}
+        onSubmit={maakAan}
+      />
+      <ContactFormDialog
+        open={wijzig !== null}
+        onOpenChange={(o) => { if (!o) setWijzig(null); }}
+        title="Contact bewerken"
+        initial={wijzig?.contact ? {
+          name: wijzig.contact.name ?? '',
+          title: wijzig.contact.title ?? '',
+          email: wijzig.contact.email ?? '',
+          phone: wijzig.contact.phone ?? '',
+          company_id: wijzig.contact.company_id ?? null,
+        } : EMPTY_CONTACT}
+        submitLabel="Opslaan"
+        pending={update.isPending}
+        onSubmit={slaOp}
+      />
     </section>
   );
 }

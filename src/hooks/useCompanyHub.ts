@@ -98,10 +98,35 @@ export function useUpdateContact() {
     onSuccess: (_, v) => {
       qc.invalidateQueries({ queryKey: ['contact', v.id] });
       qc.invalidateQueries({ queryKey: ['deals', orgId] });
+      qc.invalidateQueries({ queryKey: ['contacts', orgId] });
+      qc.invalidateQueries({ queryKey: ['contact-options', orgId] });
+      qc.invalidateQueries({ queryKey: ['deal-contacts'] });
       toast.success('Contact bijgewerkt');
     },
     meta: { silent: true },
     onError: errToast('Bijwerken mislukt'),
+  });
+}
+
+/** Nieuw contact in het huidige CRM; geeft het id terug (om het meteen aan een deal te koppelen). */
+export function useCreateContact() {
+  const qc = useQueryClient();
+  const orgId = useOrgId();
+  return useMutation({
+    mutationFn: async (fields: Omit<Contact, 'id'>) => {
+      if (!orgId) throw new Error('Geen CRM geselecteerd');
+      // contacts staat niet in de gegenereerde types (zelfde aanpak als useDealContacts).
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase as any).from('contacts').insert({ ...fields, org_id: orgId }).select('id').single();
+      if (error) throw error;
+      return data.id as string;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['contacts', orgId] });
+      qc.invalidateQueries({ queryKey: ['contact-options', orgId] });
+    },
+    meta: { silent: true },
+    onError: errToast('Contact aanmaken mislukt'),
   });
 }
 
